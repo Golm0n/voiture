@@ -2,36 +2,41 @@
     box-sizing: border-box;
     margin: 0;
     padding: 0;
-    user-select: none; /* Évite les sélections de texte parasites sur mobile */
+    user-select: none;
     -webkit-user-select: none;
+    touch-action: manipulation; /* Optimise le tactile et évite le zoom double-tap */
+}
+
+html, body {
+    width: 100%;
+    height: 100%;
+    background: #11141a;
+    overflow: hidden;
 }
 
 body {
-    background: #11141a;
     font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
     display: flex;
     justify-content: center;
     align-items: center;
-    min-height: 100vh;
-    overflow: hidden;
     color: #fff;
 }
 
 #game-container {
     position: relative;
-    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
-    border-radius: 8px;
-    overflow: hidden;
-    border: 4px solid #333;
-    max-width: 100vw;
+    width: 100%;
+    height: 100%;
+    max-width: 500px; /* Conserve le format vertical type "arcade" */
     max-height: 100vh;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+    background: #222;
 }
 
 canvas {
     display: block;
-    background: #222;
-    max-width: 100%;
-    height: auto;
+    width: 100%;
+    height: 100%;
+    object-fit: fill; /* Force le canvas à occuper tout le conteneur */
 }
 
 #ui-layer {
@@ -41,6 +46,7 @@ canvas {
     width: 100%;
     height: 100%;
     pointer-events: none;
+    z-index: 10;
 }
 
 #score-board {
@@ -97,46 +103,52 @@ p {
     cursor: pointer;
 }
 
-/* Zone des contrôles mobiles */
+/* Boutons mobiles ajustés pour être confortables */
 #mobile-controls {
     position: absolute;
-    bottom: 20px;
+    bottom: 40px;
     left: 0;
     width: 100%;
     display: flex;
     justify-content: space-between;
-    padding: 0 30px;
-    pointer-events: none; /* Laisse le clic traverser la boîte */
+    padding: 0 40px;
+    pointer-events: none;
+    z-index: 20;
 }
 
 .ctrl-btn {
-    pointer-events: auto; /* Active les clics uniquement sur les boutons */
-    background: rgba(255, 255, 255, 0.15);
-    backdrop-filter: blur(5px);
-    -webkit-backdrop-filter: blur(5px);
-    border: 2px solid rgba(255, 255, 255, 0.3);
+    pointer-events: auto;
+    background: rgba(255, 255, 255, 0.2);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    border: 2px solid rgba(255, 255, 255, 0.4);
     color: white;
-    width: 70px;
-    height: 70px;
+    width: 75px;
+    height: 75px;
     border-radius: 50%;
-    font-size: 28px;
+    font-size: 32px;
     display: flex;
     justify-content: center;
     align-items: center;
     cursor: pointer;
-    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.3);
+    box-shadow: 0 6px 15px rgba(0, 0, 0, 0.4);
     transition: background 0.1s, transform 0.1s;
 }
 
 .ctrl-btn:active {
-    background: rgba(0, 204, 255, 0.6);
+    background: rgba(0, 204, 255, 0.7);
     border-color: #00ccff;
     transform: scale(0.9);
 }
 
-/* Cache les boutons sur les grands écrans (PC) */
+/* Masquer les boutons sur PC */
 @media (min-width: 768px) {
     #mobile-controls {
         display: none;
+    }
+    #game-container {
+        height: 95vh; /* Légère marge esthétique sur PC */
+        border: 4px solid #333;
+        border-radius: 8px;
     }
 }
