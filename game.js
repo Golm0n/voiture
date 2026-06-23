@@ -1,7 +1,6 @@
 const canvas = document.getElementById("gameCanvas");
 const ctx = canvas.getContext("2d");
 
-// Base virtuelle fixe pour les calculs logiques (le CSS étire proprement le rendu)
 canvas.width = 500;
 canvas.height = 700;
 
@@ -12,21 +11,29 @@ const LANE_WIDTH = canvas.width / LANES_COUNT;
 let score = 0;
 let gameActive = true;
 let roadOffset = 0;
-let baseSpeed = 480; // Vitesse de défilement en pixels par SECONDE (plus par frame)
+let baseSpeed = 480; 
 let obstacles = [];
+let powerups = [];
 let keys = {};
 
-// Temps pour le calcul du Delta Time
+// Variables de Delta Time
 let lastTime = performance.now();
 
 let touchLeft = false;
 let touchRight = false;
 
+// Variables du Buff Fantôme / Boost
+let ghostMode = false;
+let ghostTimer = 0;
+let ghostDuration = 2.0; // 2 secondes de super-boost invincible
+let ghostBlinkTimer = 0;
+let scoreToGain = 0;
+
 // Inputs Clavier
 window.addEventListener("keydown", (e) => keys[e.key.toLowerCase()] = true);
 window.addEventListener("keyup", (e) => keys[e.key.toLowerCase()] = false);
 
-// Inputs Tactiles
+// Inputs Tactiles (Mobile)
 document.getElementById("btn-left").addEventListener("pointerdown", (e) => { e.preventDefault(); touchLeft = true; });
 document.getElementById("btn-left").addEventListener("pointerup", () => touchLeft = false);
 document.getElementById("btn-left").addEventListener("pointerleave", () => touchLeft = false);
@@ -43,13 +50,11 @@ class Player {
         this.y = canvas.height - 160; 
         this.targetX = this.x; 
         this.lane = 2; 
-        this.speedX = 720; // Vitesse latérale par seconde
+        this.speedX = 900; // Déplacement latéral réactif
     }
 
     update(dt) {
         this.targetX = (this.lane * LANE_WIDTH) + (LANE_WIDTH / 2) - (this.width / 2);
-        
-        // Déplacement basé sur le temps écoulé (dt)
         if (this.x < this.targetX) this.x = Math.min(this.x + this.speedX * dt, this.targetX);
         if (this.x > this.targetX) this.x = Math.max(this.x - this.speedX * dt, this.targetX);
     }
@@ -58,7 +63,19 @@ class Player {
     moveRight() { if (this.lane < LANES_COUNT - 1) this.lane++; }
 
     draw() {
-        drawVehicle(this.x, this.y, this.width, this.height, '#0077ff', 'player');
+        let isVisible = true;
+        if (ghostMode) {
+            // Effet de clignotement prévenant la fin du mode fantôme (les dernières 0.8 secondes)
+            if (ghostTimer < 0.8) {
+                isVisible = Math.floor(ghostBlinkTimer * 12) % 2 === 0;
+            } else {
+                ctx.globalAlpha = 0.5; // Look transparent/fantomatique en plein boost
+            }
+        }
+        if (isVisible) {
+            drawVehicle(this.x, this.y, this.width, this.height, '#0077ff', 'player');
+        }
+        ctx.globalAlpha = 1.0; // Reset opacité
     }
 }
 
@@ -67,27 +84,29 @@ class Obstacle {
         this.lane = lane;
         this.type = type; 
         this.width = 45;
-        this.height = type === 'truck' ? 130 : 80;
+        this.height = type === 'truck' ? 140 : 80; // Camion allongé
         this.x = (lane * LANE_WIDTH) + (LANE_WIDTH / 2) - (this.width / 2);
         this.y = -this.height;
-        
-        // Vitesses par seconde
-        this.speedY = type === 'truck' ? 180 : 240; 
+        this.speedY = type === 'truck' ? 160 : 220; 
         
         this.isChangingLane = false;
         this.changeDirection = 0; 
         this.targetLane = lane;
         this.blinkTimer = 0;
         this.hasChanged = false; 
-        this.laneChangeSpeed = 90; // Vitesse de glissade par seconde
+        
+        // Vitesse de changement de file considérablement augmentée (Esquive parfaite)
+        this.laneChangeSpeed = 220; 
     }
 
     update(dt) {
-        this.y += this.speedY * dt;
+        // En mode Fantôme Boost, le trafic défile ultra vite en arrière-plan
+        let actualSpeedY = ghostMode && ghostTimer > 0.3 ? this.speedY + baseSpeed * 2.5 : this.speedY;
+        this.y += actualSpeedY * dt;
 
-        // Décision de tourner
-        if (this.type === 'car_changer' && !this.hasChanged && this.y > 100 && this.y < canvas.height - 250 && !this.isChangingLane) {
-            if (Math.random() < 0.015) { 
+        // Comportement Voiture Rouge
+        if (this.type === 'car_changer' && !this.hasChanged && this.y > 50 && this.y < canvas.height - 300 && !this.isChangingLane && !ghostMode) {
+            if (Math.random() < 0.02) { 
                 let options = [];
                 if (this.lane > 0) options.push(-1);
                 if (this.lane < LANES_COUNT - 1) options.push(1);
@@ -96,9 +115,10 @@ class Obstacle {
                     let dir = options[Math.floor(Math.random() * options.length)];
                     let checkLane = this.lane + dir;
 
+                    // Radar anti-collision
                     let isSafe = !obstacles.some(obs => {
                         if (obs === this) return false;
-                        return obs.lane === checkLane && Math.abs(obs.y - this.y) < 140;
+                        return obs.lane === checkLane && Math.abs(obs.y - this.y) < 160;
                     });
 
                     if (isSafe) {
@@ -110,10 +130,11 @@ class Obstacle {
             }
         }
 
-        // Mouvement de changement de file
+        // Animation du changement de file
         if (this.isChangingLane) {
-            this.blinkTimer += dt * 60; // Simulation de frames pour l'animation du clignotant
-            if (this.blinkTimer > 60) { // Environ 1 seconde de clignotant
+            this.blinkTimer += dt * 60;
+            // Clignote un peu avant (25 frames ~0.4s) puis effectue la manœuvre à vitesse éclair !
+            if (this.blinkTimer > 25) { 
                 let targetX = (this.targetLane * LANE_WIDTH) + (LANE_WIDTH / 2) - (this.width / 2);
                 this.x += this.changeDirection * this.laneChangeSpeed * dt;
                 
@@ -129,56 +150,149 @@ class Obstacle {
 
     draw() {
         let color = '#2ecc71'; 
-        if (this.type === 'truck') color = '#95a5a6'; 
+        if (this.type === 'truck') color = '#7f8c8d'; 
         if (this.type === 'car_changer') color = '#e74c3c'; 
 
         drawVehicle(this.x, this.y, this.width, this.height, color, this.type, this.isChangingLane, this.blinkTimer, this.changeDirection);
     }
 }
 
-function drawVehicle(x, y, w, h, mainColor, type, isBlinking = false, blinkTimer = 0, dir = 0) {
-    ctx.save();
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.3)';
-    ctx.shadowBlur = 8;
-    ctx.shadowOffsetY = 4;
-
-    ctx.fillStyle = mainColor;
-    ctx.beginPath();
-    ctx.roundRect(x, y, w, h, 8);
-    ctx.fill();
-    ctx.shadowColor = 'transparent'; 
-
-    ctx.fillStyle = '#222';
-    let glassY = type === 'truck' ? y + 25 : y + 20;
-    ctx.fillRect(x + 5, glassY, w - 10, 15); 
-    ctx.fillRect(x + 5, glassY + h/2, w - 10, 12); 
-
-    ctx.fillStyle = '#fffef0';
-    ctx.fillRect(x + 6, y + 2, 8, 4);
-    ctx.fillRect(x + w - 14, y + 2, 8, 4);
-
-    ctx.fillStyle = '#ff3333';
-    ctx.fillRect(x + 4, y + h - 5, 8, 3);
-    ctx.fillRect(x + w - 12, y + h - 5, 8, 3);
-
-    if (isBlinking && Math.floor(blinkTimer / 15) % 2 === 0) {
-        ctx.fillStyle = '#ffa500'; 
-        if (dir === -1) { 
-            ctx.fillRect(x - 2, y + 10, 4, 6); 
-            ctx.fillRect(x - 2, y + h - 15, 4, 6); 
-        } else if (dir === 1) { 
-            ctx.fillRect(x + w - 2, y + 10, 4, 6); 
-            ctx.fillRect(x + w - 2, y + h - 15, 4, 6); 
-        }
+// Classe pour l'item de Buff / Bonus Fantôme
+class PowerUp {
+    constructor(lane) {
+        this.lane = lane;
+        this.width = 32;
+        this.height = 32;
+        this.x = (lane * LANE_WIDTH) + (LANE_WIDTH / 2) - (this.width / 2);
+        this.y = -this.height;
+        this.speedY = 200;
+        this.pulse = 0;
     }
 
-    if (type === 'truck') {
-        ctx.strokeStyle = '#7f8c8d';
-        ctx.lineWidth = 2;
+    update(dt) {
+        let actualSpeedY = ghostMode && ghostTimer > 0.3 ? this.speedY + baseSpeed * 2.5 : this.speedY;
+        this.y += actualSpeedY * dt;
+        this.pulse += dt * 5;
+    }
+
+    draw() {
+        ctx.save();
+        ctx.shadowColor = '#f1c40f';
+        ctx.shadowBlur = 12 + Math.sin(this.pulse) * 4;
+        
+        // Médaille dorée lumineuse
+        ctx.fillStyle = '#f1c40f';
         ctx.beginPath();
-        ctx.moveTo(x + 5, y + 50);
-        ctx.lineTo(x + w - 5, y + 50);
-        ctx.stroke();
+        ctx.arc(this.x + this.width/2, this.y + this.height/2, 15 + Math.sin(this.pulse)*2, 0, Math.PI * 2);
+        ctx.fill();
+        
+        // Lettre G au milieu pour "Ghost Mode"
+        ctx.fillStyle = '#111';
+        ctx.font = 'bold 16px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('G', this.x + this.width/2, this.y + this.height/2 + 1);
+        ctx.restore();
+    }
+}
+
+function drawVehicle(x, y, w, h, mainColor, type, isBlinking = false, blinkTimer = 0, dir = 0) {
+    ctx.save();
+    
+    if (type === 'truck') {
+        // DESIGN PREMIUM POUR LE CAMION (Cabine + Remorque stylisées séparément)
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.4)';
+        ctx.shadowBlur = 12;
+        ctx.shadowOffsetY = 6;
+
+        // 1. Remorque (Partie arrière grise avec rainures de conteneur)
+        ctx.fillStyle = '#bdc3c7'; 
+        ctx.beginPath();
+        ctx.roundRect(x, y + 35, w, h - 35, 4);
+        ctx.fill();
+        
+        // Lignes de texture métallique de la remorque
+        ctx.strokeStyle = '#95a5a6';
+        ctx.lineWidth = 2;
+        for (let i = y + 48; i < y + h - 10; i += 16) {
+            ctx.beginPath();
+            ctx.moveTo(x + 4, i);
+            ctx.lineTo(x + w - 4, i);
+            ctx.stroke();
+        }
+
+        // 2. Cabine (Partie avant motrice)
+        ctx.fillStyle = '#34495e'; // Gris-bleu foncé pour la cabine
+        ctx.beginPath();
+        ctx.roundRect(x + 2, y, w - 4, 32, 6);
+        ctx.fill();
+
+        ctx.shadowColor = 'transparent';
+
+        // Vitre et pare-brise du camion
+        ctx.fillStyle = '#111';
+        ctx.fillRect(x + 6, y + 8, w - 12, 10); 
+        
+        // Rétroviseurs extérieurs
+        ctx.fillStyle = '#34495e';
+        ctx.fillRect(x - 3, y + 12, 3, 6);
+        ctx.fillRect(x + w, y + 12, 3, 6);
+
+        // Phares Avant du Camion
+        ctx.fillStyle = '#fffef0';
+        ctx.fillRect(x + 5, y + 2, 6, 4);
+        ctx.fillRect(x + w - 11, y + 2, 6, 4);
+        
+        // Feux stop arrière
+        ctx.fillStyle = '#c0392b';
+        ctx.fillRect(x + 4, y + h - 5, 8, 3);
+        ctx.fillRect(x + w - 12, y + h - 5, 8, 3);
+
+    } else {
+        // DESIGN SOIGNÉ DES VOITURES
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.4)';
+        ctx.shadowBlur = 10;
+        ctx.shadowOffsetY = 5;
+
+        ctx.fillStyle = mainColor;
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, 10);
+        ctx.fill();
+        ctx.shadowColor = 'transparent'; 
+
+        // Pare-brise avant et arrière teintés
+        ctx.fillStyle = '#1e272e';
+        ctx.beginPath();
+        ctx.roundRect(x + 4, y + 18, w - 8, 16, 3); 
+        ctx.fill();
+        ctx.beginPath();
+        ctx.roundRect(x + 4, y + h - 28, w - 8, 12, 3); 
+        ctx.fill();
+        
+        // Reflet brillant sur les côtés
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+        ctx.fillRect(x + 5, y + 36, 2, h - 55);
+
+        // Phares LED
+        ctx.fillStyle = '#ffffcc';
+        ctx.fillRect(x + 5, y + 2, 7, 4);
+        ctx.fillRect(x + w - 12, y + 2, 7, 4);
+
+        ctx.fillStyle = '#ff2e2e';
+        ctx.fillRect(x + 4, y + h - 4, 7, 3);
+        ctx.fillRect(x + w - 11, y + h - 4, 7, 3);
+
+        // Clignotants (fréquence ajustée)
+        if (isBlinking && Math.floor(blinkTimer / 12) % 2 === 0) {
+            ctx.fillStyle = '#ff9f43'; 
+            if (dir === -1) { 
+                ctx.fillRect(x - 3, y + 8, 4, 6); 
+                ctx.fillRect(x - 3, y + h - 14, 4, 6); 
+            } else if (dir === 1) { 
+                ctx.fillRect(x + w - 1, y + 8, 4, 6); 
+                ctx.fillRect(x + w - 1, y + h - 14, 4, 6); 
+            }
+        }
     }
 
     ctx.restore();
@@ -186,31 +300,43 @@ function drawVehicle(x, y, w, h, mainColor, type, isBlinking = false, blinkTimer
 
 const player = new Player();
 let spawnTimer = 0;
+let powerupSpawnTimer = 0;
 
 function spawnObstacles(dt) {
     spawnTimer += dt;
-    if (spawnTimer > 0.8) { // Pop un groupe toutes les 0.8 secondes
+    if (spawnTimer > 0.85) { 
         spawnTimer = 0;
 
-        let count = Math.floor(Math.random() * 2) + 1; 
+        // Génération intelligente anti-blocage : on ne remplit au maximum que 2 voies sur 5 en même temps
+        let lanesToFillCount = Math.floor(Math.random() * 2) + 1; 
         let availableLanes = [0, 1, 2, 3, 4];
 
-        for (let i = 0; i < count; i++) {
-            if (availableLanes.length <= 2) break; 
+        // Mélange aléatoire des index des voies pour garantir un pattern fluide
+        availableLanes.sort(() => Math.random() - 0.5);
 
-            let laneIndex = Math.floor(Math.random() * availableLanes.length);
-            let chosenLane = availableLanes[laneIndex];
-            availableLanes.splice(laneIndex, 1); 
+        for (let i = 0; i < lanesToFillCount; i++) {
+            let chosenLane = availableLanes[i];
 
-            let laneBlocked = obstacles.some(obs => obs.lane === chosenLane && obs.y < 160);
+            // On vérifie qu'aucun autre véhicule ne bloque l'entrée de la voie
+            let laneBlocked = obstacles.some(obs => obs.lane === chosenLane && obs.y < 180);
             if (laneBlocked) continue; 
 
             let randType = Math.random();
             let type = 'car_static';
-            if (randType > 0.75) type = 'truck';
-            else if (randType > 0.45) type = 'car_changer';
+            if (randType > 0.70) type = 'truck';
+            else if (randType > 0.35) type = 'car_changer';
 
             obstacles.push(new Obstacle(chosenLane, type));
+        }
+    }
+
+    // Gestion du spawn du bonus de boost (toutes les 7 à 9 secondes)
+    powerupSpawnTimer += dt;
+    if (powerupSpawnTimer > 8.0 && !ghostMode) { 
+        powerupSpawnTimer = 0;
+        let randomLane = Math.floor(Math.random() * LANES_COUNT);
+        if (!obstacles.some(obs => obs.lane === randomLane && obs.y < 150)) {
+            powerups.push(new PowerUp(randomLane));
         }
     }
 }
@@ -222,6 +348,11 @@ function drawRoad(dt) {
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
     ctx.lineWidth = 3;
     ctx.setLineDash([30, 30]); 
+    
+    // Si on est en mode hyper-boost, la route défile à toute allure
+    let effectiveSpeed = ghostMode && ghostTimer > 0.3 ? baseSpeed * 3.5 : baseSpeed;
+    roadOffset += effectiveSpeed * dt;
+    if (roadOffset > 60) roadOffset = 0;
     ctx.lineDashOffset = -roadOffset;
 
     for (let i = 1; i < LANES_COUNT; i++) {
@@ -231,9 +362,6 @@ function drawRoad(dt) {
         ctx.stroke();
     }
     ctx.setLineDash([]); 
-    
-    roadOffset += baseSpeed * dt;
-    if (roadOffset > 60) roadOffset = 0;
 }
 
 function checkCollision(rect1, rect2) {
@@ -266,13 +394,11 @@ function handleInput() {
     }
 }
 
-// Boucle principale mise à jour avec calcul de temps (dt)
 function gameLoop(currentTime) {
     if (!gameActive) return;
 
-    // Calcul du temps écoulé en secondes depuis la dernière image
     let dt = (currentTime - lastTime) / 1000;
-    if (dt > 0.1) dt = 0.1; // Sécurité si l'utilisateur change d'onglet
+    if (dt > 0.1) dt = 0.1; 
     lastTime = currentTime;
 
     ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -281,30 +407,71 @@ function gameLoop(currentTime) {
     drawRoad(dt);
 
     player.update(dt);
-    player.draw();
 
-    spawnObstacles(dt);
+    // Gestion active de l'état du bonus de boost Fantôme
+    if (ghostMode) {
+        ghostTimer -= dt;
+        ghostBlinkTimer += dt;
+        
+        // Ajout fluide et ultra rapide des +100 points de score pendant le sprint
+        if (scoreToGain > 0) {
+            let chunk = Math.min(2, scoreToGain);
+            score += chunk;
+            scoreToGain -= chunk;
+            document.getElementById("score-val").innerText = score;
+        }
 
+        if (ghostTimer <= 0) {
+            ghostMode = false; // Désactivation complète de l'immunité
+        }
+    }
+
+    // Gestion des Bonus
+    for (let i = powerups.length - 1; i >= 0; i--) {
+        let p = powerups[i];
+        p.update(dt);
+        p.draw();
+
+        if (checkCollision(player, p)) {
+            powerups.splice(i, 1);
+            // Déclenchement du mode Fantôme
+            ghostMode = true;
+            ghostTimer = ghostDuration;
+            scoreToGain = 100;
+            ghostBlinkTimer = 0;
+            continue;
+        }
+
+        if (p.y > canvas.height) {
+            powerups.splice(i, 1);
+        }
+    }
+
+    // Gestion des Obstacles
     for (let i = obstacles.length - 1; i >= 0; i--) {
         let obs = obstacles[i];
         obs.update(dt);
         obs.draw();
 
-        if (checkCollision(player, obs)) {
+        // Si le joueur est fantôme, les collisions avec les obstacles sont ignorées
+        if (!ghostMode && checkCollision(player, obs)) {
             gameOver();
         }
 
         if (obs.y > canvas.height) {
             obstacles.splice(i, 1);
-            score += 10;
-            document.getElementById("score-val").innerText = score;
-            
-            // Augmentation de la vitesse globale au fil du temps
-            if (score % 100 === 0 && baseSpeed < 900) {
-                baseSpeed += 30;
+            if (!ghostMode) {
+                score += 10;
+                document.getElementById("score-val").innerText = score;
+                if (score % 100 === 0 && baseSpeed < 950) {
+                    baseSpeed += 35;
+                }
             }
         }
     }
+
+    // On dessine le joueur en dernier pour gérer la transparence par-dessus le reste
+    player.draw();
 
     requestAnimationFrame(gameLoop);
 }
@@ -317,8 +484,12 @@ function gameOver() {
 
 function resetGame() {
     score = 0;
+    scoreToGain = 0;
     baseSpeed = 480;
     obstacles = [];
+    powerups = [];
+    ghostMode = false;
+    ghostTimer = 0;
     document.getElementById("score-val").innerText = score;
     document.getElementById("game-over-screen").classList.add("hidden");
     player.lane = 2;
@@ -332,5 +503,4 @@ function resetGame() {
 
 document.getElementById("restart-btn").addEventListener("click", resetGame);
 
-// Lancement initial
 requestAnimationFrame(gameLoop);
