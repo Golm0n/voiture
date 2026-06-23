@@ -1,31 +1,32 @@
 const canvas = document.getElementById("gameCanvas");
 const ctx = canvas.getContext("2d");
 
-// Configuration du Canvas
+// Base virtuelle fixe pour les calculs logiques (le CSS étire proprement le rendu)
 canvas.width = 500;
 canvas.height = 700;
 
-// Paramètres de la route
 const LANES_COUNT = 5;
 const LANE_WIDTH = canvas.width / LANES_COUNT;
 
-// Variables globales
+// Variables de jeu
 let score = 0;
 let gameActive = true;
 let roadOffset = 0;
-let speed = 8; 
+let baseSpeed = 480; // Vitesse de défilement en pixels par SECONDE (plus par frame)
 let obstacles = [];
 let keys = {};
 
-// États pour les inputs tactiles
+// Temps pour le calcul du Delta Time
+let lastTime = performance.now();
+
 let touchLeft = false;
 let touchRight = false;
 
-// Clavier (PC)
+// Inputs Clavier
 window.addEventListener("keydown", (e) => keys[e.key.toLowerCase()] = true);
 window.addEventListener("keyup", (e) => keys[e.key.toLowerCase()] = false);
 
-// Contrôles tactiles (Mobile) - "pointerdown" gère mieux le tactile sans latence
+// Inputs Tactiles
 document.getElementById("btn-left").addEventListener("pointerdown", (e) => { e.preventDefault(); touchLeft = true; });
 document.getElementById("btn-left").addEventListener("pointerup", () => touchLeft = false);
 document.getElementById("btn-left").addEventListener("pointerleave", () => touchLeft = false);
@@ -34,22 +35,23 @@ document.getElementById("btn-right").addEventListener("pointerdown", (e) => { e.
 document.getElementById("btn-right").addEventListener("pointerup", () => touchRight = false);
 document.getElementById("btn-right").addEventListener("pointerleave", () => touchRight = false);
 
-// Classe Joueur
 class Player {
     constructor() {
         this.width = 45;
         this.height = 80;
         this.x = (canvas.width / 2) - (this.width / 2);
-        this.y = canvas.height - 150; // Remonté un poil pour ne pas masquer par les boutons mobiles
+        this.y = canvas.height - 160; 
         this.targetX = this.x; 
         this.lane = 2; 
-        this.speedX = 12; 
+        this.speedX = 720; // Vitesse latérale par seconde
     }
 
-    update() {
+    update(dt) {
         this.targetX = (this.lane * LANE_WIDTH) + (LANE_WIDTH / 2) - (this.width / 2);
-        if (this.x < this.targetX) this.x = Math.min(this.x + this.speedX, this.targetX);
-        if (this.x > this.targetX) this.x = Math.max(this.x - this.speedX, this.targetX);
+        
+        // Déplacement basé sur le temps écoulé (dt)
+        if (this.x < this.targetX) this.x = Math.min(this.x + this.speedX * dt, this.targetX);
+        if (this.x > this.targetX) this.x = Math.max(this.x - this.speedX * dt, this.targetX);
     }
 
     moveLeft() { if (this.lane > 0) this.lane--; }
@@ -60,7 +62,6 @@ class Player {
     }
 }
 
-// Classe Obstacle
 class Obstacle {
     constructor(lane, type) {
         this.lane = lane;
@@ -69,20 +70,22 @@ class Obstacle {
         this.height = type === 'truck' ? 130 : 80;
         this.x = (lane * LANE_WIDTH) + (LANE_WIDTH / 2) - (this.width / 2);
         this.y = -this.height;
-        this.speedY = type === 'truck' ? 3 : 4; 
+        
+        // Vitesses par seconde
+        this.speedY = type === 'truck' ? 180 : 240; 
         
         this.isChangingLane = false;
         this.changeDirection = 0; 
         this.targetLane = lane;
         this.blinkTimer = 0;
         this.hasChanged = false; 
-        this.laneChangeSpeed = 1.5; 
+        this.laneChangeSpeed = 90; // Vitesse de glissade par seconde
     }
 
-    update() {
-        this.y += this.speedY;
+    update(dt) {
+        this.y += this.speedY * dt;
 
-        // Comportement Voiture Rouge
+        // Décision de tourner
         if (this.type === 'car_changer' && !this.hasChanged && this.y > 100 && this.y < canvas.height - 250 && !this.isChangingLane) {
             if (Math.random() < 0.015) { 
                 let options = [];
@@ -93,10 +96,8 @@ class Obstacle {
                     let dir = options[Math.floor(Math.random() * options.length)];
                     let checkLane = this.lane + dir;
 
-                    // RADAR ANTI-COLLISION : On vérifie si la file ciblée est libre à notre niveau
                     let isSafe = !obstacles.some(obs => {
                         if (obs === this) return false;
-                        // Si l'autre voiture est sur la file ciblée et trop proche verticalement
                         return obs.lane === checkLane && Math.abs(obs.y - this.y) < 140;
                     });
 
@@ -109,12 +110,12 @@ class Obstacle {
             }
         }
 
-        // Animation du changement de file
+        // Mouvement de changement de file
         if (this.isChangingLane) {
-            this.blinkTimer++;
-            if (this.blinkTimer > 60) { // Clignote 1s avant de bouger
+            this.blinkTimer += dt * 60; // Simulation de frames pour l'animation du clignotant
+            if (this.blinkTimer > 60) { // Environ 1 seconde de clignotant
                 let targetX = (this.targetLane * LANE_WIDTH) + (LANE_WIDTH / 2) - (this.width / 2);
-                this.x += this.changeDirection * this.laneChangeSpeed;
+                this.x += this.changeDirection * this.laneChangeSpeed * dt;
                 
                 if ((this.changeDirection === 1 && this.x >= targetX) || (this.changeDirection === -1 && this.x <= targetX)) {
                     this.lane = this.targetLane;
@@ -135,12 +136,11 @@ class Obstacle {
     }
 }
 
-// Rendu Graphique des véhicules
 function drawVehicle(x, y, w, h, mainColor, type, isBlinking = false, blinkTimer = 0, dir = 0) {
     ctx.save();
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.4)';
-    ctx.shadowBlur = 10;
-    ctx.shadowOffsetY = 5;
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.3)';
+    ctx.shadowBlur = 8;
+    ctx.shadowOffsetY = 4;
 
     ctx.fillStyle = mainColor;
     ctx.beginPath();
@@ -187,9 +187,9 @@ function drawVehicle(x, y, w, h, mainColor, type, isBlinking = false, blinkTimer
 const player = new Player();
 let spawnTimer = 0;
 
-function spawnObstacles() {
-    spawnTimer++;
-    if (spawnTimer > 50) { 
+function spawnObstacles(dt) {
+    spawnTimer += dt;
+    if (spawnTimer > 0.8) { // Pop un groupe toutes les 0.8 secondes
         spawnTimer = 0;
 
         let count = Math.floor(Math.random() * 2) + 1; 
@@ -215,7 +215,7 @@ function spawnObstacles() {
     }
 }
 
-function drawRoad() {
+function drawRoad(dt) {
     ctx.fillStyle = '#2c3e50';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
@@ -232,7 +232,7 @@ function drawRoad() {
     }
     ctx.setLineDash([]); 
     
-    roadOffset += speed;
+    roadOffset += baseSpeed * dt;
     if (roadOffset > 60) roadOffset = 0;
 }
 
@@ -247,7 +247,6 @@ let leftPressed = false;
 let rightPressed = false;
 
 function handleInput() {
-    // Vérification Clavier OU Tactile pour aller à Gauche
     if (keys['q'] || keys['a'] || keys['arrowleft'] || touchLeft) {
         if (!leftPressed) {
             player.moveLeft();
@@ -257,7 +256,6 @@ function handleInput() {
         leftPressed = false;
     }
 
-    // Vérification Clavier OU Tactile pour aller à Droite
     if (keys['d'] || keys['arrowright'] || touchRight) {
         if (!rightPressed) {
             player.moveRight();
@@ -268,22 +266,28 @@ function handleInput() {
     }
 }
 
-function gameLoop() {
+// Boucle principale mise à jour avec calcul de temps (dt)
+function gameLoop(currentTime) {
     if (!gameActive) return;
+
+    // Calcul du temps écoulé en secondes depuis la dernière image
+    let dt = (currentTime - lastTime) / 1000;
+    if (dt > 0.1) dt = 0.1; // Sécurité si l'utilisateur change d'onglet
+    lastTime = currentTime;
 
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
     handleInput();
-    drawRoad();
+    drawRoad(dt);
 
-    player.update();
+    player.update(dt);
     player.draw();
 
-    spawnObstacles();
+    spawnObstacles(dt);
 
     for (let i = obstacles.length - 1; i >= 0; i--) {
         let obs = obstacles[i];
-        obs.update();
+        obs.update(dt);
         obs.draw();
 
         if (checkCollision(player, obs)) {
@@ -295,8 +299,9 @@ function gameLoop() {
             score += 10;
             document.getElementById("score-val").innerText = score;
             
-            if (score % 100 === 0 && speed < 16) {
-                speed += 0.5;
+            // Augmentation de la vitesse globale au fil du temps
+            if (score % 100 === 0 && baseSpeed < 900) {
+                baseSpeed += 30;
             }
         }
     }
@@ -312,7 +317,7 @@ function gameOver() {
 
 function resetGame() {
     score = 0;
-    speed = 8;
+    baseSpeed = 480;
     obstacles = [];
     document.getElementById("score-val").innerText = score;
     document.getElementById("game-over-screen").classList.add("hidden");
@@ -321,9 +326,11 @@ function resetGame() {
     touchLeft = false;
     touchRight = false;
     gameActive = true;
-    gameLoop();
+    lastTime = performance.now();
+    requestAnimationFrame(gameLoop);
 }
 
 document.getElementById("restart-btn").addEventListener("click", resetGame);
 
-gameLoop();
+// Lancement initial
+requestAnimationFrame(gameLoop);
